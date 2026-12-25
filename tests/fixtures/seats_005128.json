@@ -1,0 +1,249 @@
+{
+ "course": [
+  {
+   "course_id": "005128",
+   "classes": [
+    {
+     "class_number": "20618",
+     "capacity": "26",
+     "enrollment": "20",
+     "status": "O",
+     "pu_calc_status": "Open",
+     "seat_status": "Open"
+    },
+    {
+     "class_number": "20619",
+     "capacity": "24",
+     "enrollment": "21",
+     "status": "O",
+     "pu_calc_status": "Open",
+     "seat_status": "Open"
+    },
+    {
+     "class_number": "20620",
+     "capacity": "250",
+     "enrollment": "214",
+     "status": "O",
+     "pu_calc_status": "Open",
+     "seat_status": "Open"
+    },
+    {
+     "class_number": "20621",
+     "capacity": "250",
+     "enrollment": "89",
+     "status": "O",
+     "pu_calc_status": "Open",
+     "seat_status": "Open"
+    },
+    {
+     "class_number": "20622",
+     "capacity": "28",
+     "enrollment": "28",
+     "status": "C",
+     "pu_calc_status": "Closed",
+     "seat_status": "Closed"
+    },
+    {
+     "class_number": "20623",
+     "capacity": "28",
+     "enrollment": "28",
+     "status": "C",
+     "pu_calc_status": "Closed",
+     "seat_status": "Closed"
+    },
+    {
+     "class_number": "20624",
+     "capacity": "28",
+     "enrollment": "20",
+     "status": "O",
+     "pu_calc_status": "Open",
+     "seat_status": "Open"
+    },
+    {
+     "class_number": "20625",
+     "capacity": "28",
+     "enrollment": "26",
+     "status": "O",
+     "pu_calc_status": "Open",
+     "seat_status": "Open"
+    },
+    {
+     "class_number": "20626",
+     "capacity": "28",
+     "enrollment": "23",
+     "status": "O",
+     "pu_calc_status": "Open",
+     "seat_status": "Open"
+    },
+    {
+     "class_number": "20627",
+     "capacity": "28",
+     "enrollment": "22",
+     "status": "O",
+     "pu_calc_status": "Open",
+     "seat_status": "Open"
+    },
+    {
+     "class_number": "20628",
+     "capacity": "28",
+     "enrollment": "26",
+     "status": "O",
+     "pu_calc_status": "Open",
+     "seat_status": "Open"
+    },
+    {
+     "class_number": "20629",
+     "capacity": "15",
+     "enrollment": "13",
+     "status": "O",
+     "pu_calc_status": "Open",
+     "seat_status": "Open"
+    },
+    {
+     "class_number": "20630",
+     "capacity": "15",
+     "enrollment": "16",
+     "status": "C",
+     "pu_calc_status": "Closed",
+     "seat_status": "Closed"
+    },
+    {
+     "class_number": "22726",
+     "capacity": "26",
+     "enrollment": "20",
+     "status": "O",
+     "pu_calc_status": "Open",
+     "seat_status": "Open"
+    },
+    {
+     "class_number": "22727",
+     "capacity": "26",
+     "enrollment": "24",
+     "status": "O",
+     "pu_calc_status": "Open",
+     "seat_status": "Open"
+    },
+    {
+     "class_number": "22728",
+     "capacity": "26",
+     "enrollment": "16",
+     "status": "O",
+     "pu_calc_status": "Open",
+     "seat_status": "Open"
+    },
+    {
+     "class_number": "22729",
+     "capacity": "26",
+     "enrollment": "22",
+     "status": "O",
+     "pu_calc_status": "Open",
+     "seat_status": "Open"
+    },
+    {
+     "class_number": "22730",
+     "capacity": "24",
+     "enrollment": "24",
+     "status": "C",
+     "pu_calc_status": "Closed",
+     "seat_status": "Closed"
+    },
+    {
+     "class_number": "22731",
+     "capacity": "27",
+     "enrollment": "27",
+     "status": "C",
+     "pu_calc_status": "Closed",
+     "seat_status": "Closed"
+    },
+    {
+     "class_number": "22732",
+     "capacity": "24",
+     "enrollment": "24",
+     "status": "C",
+     "pu_calc_status": "Closed",
+     "seat_status": "Closed"
+    },
+    {
+     "class_number": "22733",
+     "capacity": "24",
+     "enrollment": "28",
+     "status": "C",
+     "pu_calc_status": "Closed",
+     "seat_status": "Closed"
+    },
+    {
+     "class_number": "22734",
+     "capacity": "30",
+     "enrollment": "27",
+     "status": "O",
+     "pu_calc_status": "Open",
+     "seat_status": "Open"
+    },
+    {
+     "class_number": "22735",
+     "capacity": "30",
+     "enrollment": "28",
+     "status": "O",
+     "pu_calc_status": "Open",
+     "seat_status": "Open"
+    },
+    {
+     "class_number": "22736",
+     "capacity": "0",
+     "enrollment": "0",
+     "status": "C",
+     "pu_calc_status": "Canceled",
+     "seat_status": "Canceled"
+    },
+    {
+     "class_number": "22737",
+     "capacity": "30",
+     "enrollment": "27",
+     "status": "O",
+     "pu_calc_status": "Open",
+     "seat_status": "Open"
+    },
+    {
+     "class_number": "23377",
+     "capacity": "30",
+     "enrollment": "30",
+     "status": "C",
+     "pu_calc_status": "Closed",
+     "seat_status": "Closed"
+    },
+    {
+     "class_number": "23570",
+     "capacity": "24",
+     "enrollment": "24",
+     "status": "C",
+     "pu_calc_status": "Closed",
+     "seat_status": "Closed"
+    },
+    {
+     "class_number": "23658",
+     "capacity": "0",
+     "enrollment": "0",
+     "status": "C",
+     "pu_calc_status": "Canceled",
+     "seat_status": "Canceled"
+    },
+    {
+     "class_number": "23666",
+     "capacity": "24",
+     "enrollment": "24",
+     "status": "C",
+     "pu_calc_status": "Closed",
+     "seat_status": "Closed"
+    },
+    {
+     "class_number": "23671",
+     "capacity": "30",
+     "enrollment": "18",
+     "status": "O",
+     "pu_calc_status": "Open",
+     "seat_status": "Open"
+    }
+   ]
+  }
+ ]
+}

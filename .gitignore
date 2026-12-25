@@ -1,0 +1,10 @@
+config.json
+state.json
+state.sim.json
+logs/
+ACK
+__pycache__/
+*.pyc
+.DS_Store
+.config-*.tmp
+.state-*.tmp

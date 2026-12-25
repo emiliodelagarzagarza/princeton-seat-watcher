@@ -1,0 +1,28 @@
+{
+  "term": "1274",
+  "course_id": "004150",
+  "course_label": "MAT 202 Linear Algebra",
+  "poll_seconds": 20,
+  "t1_repeat_seconds": 60,
+  "heartbeat_hour": 9,
+  "failure_alert_after": 10,
+  "failure_realert_minutes": 30,
+  "token_reminder_minutes": 120,
+  "targets": {
+    "42311": {"label": "MAT 202 C05", "primary": true},
+    "42304": {"label": "MAT 202 C01", "primary": false}
+  },
+  "token": {
+    "source": "registrar",
+    "registrar_token": "",
+    "consumer_key": "",
+    "consumer_secret": ""
+  },
+  "notify": {
+    "ntfy": {"enabled": true, "url": "https://ntfy.sh", "topic": ""},
+    "local_alarm": {"enabled": true, "sound": "/System/Library/Sounds/Sosumi.aiff", "max_seconds": 300},
+    "banner": {"enabled": true},
+    "pushover": {"enabled": false, "token": "", "user": "", "sound": "siren"},
+    "email": {"enabled": false, "smtp_host": "smtp.gmail.com", "smtp_port": 465, "username": "", "app_password": "", "to": ""}
+  }
+}
