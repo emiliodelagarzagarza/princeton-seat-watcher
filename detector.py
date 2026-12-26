@@ -2,7 +2,8 @@
 """Pure seat-change logic. No I/O and no clocks: callers pass timestamps in, so this is fully unit-testable.
 
 Tiers
-  SEAT_OPEN        primary target is Open with capacity > enrollment. Urgent; repeats every t1_repeat_seconds while open.
+  SEAT_OPEN        primary target is Open with capacity > enrollment. Urgent; repeats every t1_repeat_seconds while
+                   open, and every LONG_REPEAT once it has been open for LONG_OPEN (you have surely noticed by then).
   SIBLING_OPEN     a non-primary watched section became Open. High; once per transition.
   FREE_BUT_CLOSED  enrollment < capacity but pu_calc_status is not Open (manual close / instructor consent).
                    Once per transition; the primary target repeats every free_closed_repeat_seconds.
@@ -20,6 +21,8 @@ T3_SIBLING = "SIBLING_OPEN"
 T4_FREE_CLOSED = "FREE_BUT_CLOSED"
 INFO = "INFO"
 UNLIMITED = 999
+LONG_OPEN = 600
+LONG_REPEAT = 1800
 
 Alert = namedtuple("Alert", "tier class_number label title message priority key")
 # priority is one of: urgent, high, default, low
@@ -59,13 +62,15 @@ def fmt(c):
     return "%s/%s %s" % ("?" if enr is None else enr, caps, c.get("pu_calc_status") or "?")
 
 
-def diff(prev, cur, targets, now, last_alerts, t1_repeat_seconds=60, free_closed_repeat_seconds=1800):
+def diff(prev, cur, targets, now, last_alerts, t1_repeat_seconds=60, free_closed_repeat_seconds=1800,
+         open_since=None):
     """Compare previous vs current seat snapshots for the watched class numbers.
 
     prev, cur:    {class_number: {capacity, enrollment, pu_calc_status, ...}}
     targets:      {class_number: {"label": str, "primary": bool}}
     now:          epoch seconds
     last_alerts:  {alert.key: epoch seconds of the last time that key fired}
+    open_since:   {class_number: epoch seconds when it was first seen open}, to slow the repeats down
     Returns a list of Alert. The caller records alert.key -> now after sending.
     """
     prev = prev or {}
@@ -94,7 +99,9 @@ def diff(prev, cur, targets, now, last_alerts, t1_repeat_seconds=60, free_closed
             n_s = "unlimited" if is_unlimited(c.get("capacity")) else (str(n) if n > 0 else "an unknown number of")
             if primary:
                 key = "open:" + cn
-                if pstate != "open" or (now - last_alerts.get(key, 0)) >= t1_repeat_seconds:
+                long_open = now - (open_since or {}).get(cn, now) >= LONG_OPEN
+                repeat = max(t1_repeat_seconds, LONG_REPEAT) if long_open else t1_repeat_seconds
+                if pstate != "open" or (now - last_alerts.get(key, 0)) >= repeat:
                     alerts.append(Alert(T1_OPEN, cn, label, "SEAT OPEN: %s" % label,
                                         "%s has %s open seat(s) [%s]. Go enroll in TigerHub NOW." % (label, n_s, fmt(c)),
                                         "urgent", key))

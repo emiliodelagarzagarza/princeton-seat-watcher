@@ -371,6 +371,29 @@ class WatcherTests(unittest.TestCase):
         self.assertEqual([t for t, _ in self.w.notifier.sent], ["Seat gone: C02B"])
         self.assertGreater(self.w.notifier.stopped, 0)
 
+    def test_opening_is_listed_once_and_marked_delivered_after_a_retry(self):
+        self.w.notifier.ok = False
+        self._seats(enrollment=20, pu_calc_status="Open")
+        self.w.poll_once()
+        self.assertFalse(self.w.state["history"][-1]["ok"])
+        self.w.notifier.ok = True
+        self.w.t1_repeat = 0
+        for _ in range(3):
+            self.w.poll_once()
+        lines = [h for h in self.w.state["history"] if h["kind"] == detector.T1_OPEN]
+        self.assertEqual([h["ok"] for h in lines], [True])
+
+    def test_second_expiry_after_a_false_one_is_announced_at_once(self):
+        api.fetch_seats = self._auth_fail
+        self.w.poll_once()
+        self.w.poll_once()
+        self._seats()
+        self.w.poll_once()
+        api.fetch_seats = self._auth_fail
+        self.w.poll_once()
+        self.w.poll_once()
+        self.assertEqual([t for t, _ in self.w.notifier.sent], ["Seat watching is PAUSED"] * 2)
+
     def test_second_cancellation_is_reported_again(self):
         for status in ("Closed", "Canceled", "Closed", "Canceled"):
             self._seats(pu_calc_status=status)

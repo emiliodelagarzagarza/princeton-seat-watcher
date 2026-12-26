@@ -112,6 +112,15 @@ class DetectorTests(unittest.TestCase):
         self.assertEqual(a[0].priority, "low")
         self.assertIn("closed again", a[0].message)
 
+    def test_long_opening_repeats_slow_down(self):
+        o = {"22731": c(24, 20, "Open")}
+
+        def fires(since_open, since_alert):
+            return bool(d.diff(o, o, T, 10000, {"open:22731": 10000 - since_alert}, open_since={"22731": 10000 - since_open}))
+        self.assertTrue(fires(300, 61))
+        self.assertFalse(fires(700, 61))
+        self.assertTrue(fires(4000, 1801))
+
     def test_none_fields_are_safe(self):
         weird = {"course_id": "005128", "capacity": None, "enrollment": None, "status": "", "pu_calc_status": "Open"}
         a = d.diff({}, {"22731": weird}, T, 1, {})  # listed Open with unreadable counts: alert anyway

@@ -6,6 +6,7 @@ import tempfile
 
 DEFAULT = {
     "last_seats": {},          # {class_number: seat dict} from the last successful poll
+    "open_since": {},          # {class number: epoch seconds}
     "last_alerts": {},         # {alert key: epoch seconds}
     "last_poll_ts": 0,
     "last_ok_ts": 0,
@@ -18,6 +19,9 @@ DEFAULT = {
     "last_heartbeat_date": "",
     "token_set_ts": 0,
     "token_expired_since": 0,
+    "token_by": "",
+    "refresh": {},             # last automatic token refresh: {ts, ok, note}
+    "history": [],             # newest last, for the dashboard
     "started_ts": 0,
 }
 

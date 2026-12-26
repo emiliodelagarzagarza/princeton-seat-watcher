@@ -9,6 +9,8 @@
   python3 watcher.py --set-token [TOKEN]    store a fresh registrar token (argument or clipboard)
   python3 watcher.py --test-notify          send a test message through every enabled channel
   python3 watcher.py --ack                  silence the local alarm
+
+While it runs, the dashboard is at http://localhost:8274 (web_port in config.json; 0 turns it off).
 """
 import argparse
 import datetime
@@ -16,11 +18,15 @@ import json
 import logging
 import logging.handlers
 import os
+import queue
 import secrets
 import signal
 import sys
 import tempfile
+import threading
 import time
+import urllib.error
+import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -28,9 +34,11 @@ import princeton_api as api  # noqa: E402
 import detector  # noqa: E402
 import notify  # noqa: E402
 import state as statemod  # noqa: E402
+import web  # noqa: E402
 
 DEFAULT_CONFIG = os.path.join(HERE, "config.json")
-REQUIRED = ("term", "course_id", "targets")
+DEFAULT_PORT = 8274
+HISTORY = 60
 MIN_INTERVAL = 10
 EXPIRED_RETRY_SECONDS = 900   # an expired registrar token does not come back; stop polling the API with it
 MAX_BACKOFF_SECONDS = 300     # ceiling when the API throttles us or OIT keys are refused
@@ -46,10 +54,11 @@ def load_config(path):
         raise SystemExit("config %s not found. Run:  cp config.example.json config.json  and edit it." % path)
     except ValueError as e:
         raise SystemExit("config %s is not valid JSON: %s" % (path, e))
-    missing = [k for k in REQUIRED if not cfg.get(k)]
-    if missing:
-        raise SystemExit("config %s is missing: %s" % (path, ", ".join(missing)))
-    cfg["targets"] = {str(k): (v if isinstance(v, dict) else {"label": str(v)}) for k, v in cfg["targets"].items()}
+    if not isinstance(cfg, dict) or not cfg.get("term"):
+        raise SystemExit("config %s is missing: term" % path)
+    if not isinstance(cfg.get("targets") or {}, dict):
+        raise SystemExit("config %s: targets must be an object" % path)
+    cfg["targets"] = {str(k): (v if isinstance(v, dict) else {"label": str(v)}) for k, v in (cfg.get("targets") or {}).items()}
     return cfg
 
 
@@ -109,7 +118,7 @@ class Watcher:
         self.state = statemod.load(self.state_path)
         self.targets = cfg["targets"]
         self.term = str(cfg["term"])
-        self.course_id = str(cfg["course_id"])
+        self.course_id = str(cfg.get("course_id") or "")  # for targets that do not name their own course
         self.interval = max(MIN_INTERVAL, int(cfg.get("poll_seconds", 20)))
         self.t1_repeat = int(cfg.get("t1_repeat_seconds", 60))
         self.free_closed_repeat = int(cfg.get("free_closed_repeat_seconds", 1800))
@@ -117,10 +126,13 @@ class Watcher:
         self.notifier = notify.Notifier(cfg.get("notify"), project_dir)
         self.log = logging.getLogger("watcher")
         self.stop = False
+        self._jobs = queue.Queue()  # work handed over by the dashboard; only the main thread touches our state
+        self.looping = False
         self._skip_until = {}   # {candidate token: do not probe it again before this time}
         self._probe_gap = {}
         self._saved_seen = 0.0  # newest --set-token already picked up from config.json
         self.save_error = None
+        self._last_token = getattr(self.token_source, "token", "")
         self._warned_missing = False
         self._trouble = None   # None | "auth" | "throttle": why the last poll failed, for _next_delay()
         self._trouble_count = 0
@@ -131,17 +143,32 @@ class Watcher:
             return api.OITTokenSource(t.get("consumer_key", ""), t.get("consumer_secret", ""))
         return api.RegistrarTokenSource(t.get("registrar_token", ""))
 
-    def course_url(self):
+    def course_of(self, cn):
+        return str((self.targets.get(cn) or {}).get("course_id") or self.course_id)
+
+    def course_ids(self):
+        return ",".join(sorted({self.course_of(cn) for cn in self.targets} - {""})) or self.course_id
+
+    def course_url(self, cn=None):
+        cn = cn or next(iter(self.targets), "")
         return "https://registrar.princeton.edu/course-offerings/course-details?term=%s&courseid=%s" % (
-            self.term, self.course_id)
+            self.term, self.course_of(cn))
+
+    def remember(self, kind, title, message, ok=True, key=""):
+        """Add a line to the activity list on the dashboard."""
+        self.state["history"] = (self.state.get("history") or [])[-(HISTORY - 1):] + [
+            {"ts": time.time(), "kind": kind, "title": title, "message": message, "ok": bool(ok), "key": key}]
 
     def fetch(self):
-        return api.fetch_seats(self.token_source.get_token(), self.term, self.course_id)
+        return api.fetch_seats(self.token_source.get_token(), self.term, self.course_ids())
 
     # ------------------------------------------------------------------ one poll
     def poll_once(self):
         now = time.time()
         st = self.state
+        if not self.targets:
+            self._trouble = None
+            return {}  # nothing to watch yet: pick sections on the dashboard
         st["last_poll_ts"] = now
         st["polls"] = int(st.get("polls", 0)) + 1
         trouble, self._trouble = self._trouble, None
@@ -166,7 +193,7 @@ class Watcher:
         missing = [cn for cn in self.targets if cn not in cur_all]
         if not cur:
             self.log.warning("seats feed returned %d classes for course %s but none of the watched ones %s",
-                             len(cur_all), self.course_id, list(self.targets))
+                             len(cur_all), self.course_ids(), list(self.targets))
             self._record_failure(now, "watched classes absent from feed")
             statemod.save(self.state_path, st)
             return None
@@ -176,19 +203,22 @@ class Watcher:
 
         if st.get("token_expired_since"):
             st["token_expired_since"] = 0
+            st.setdefault("health", {}).pop("token", None)  # the next expiry must be announced at once
         if not st.get("token_set_ts"):
             st["token_set_ts"] = now  # seeded token: count its age from the first successful poll
         st["consecutive_failures"] = 0
         st["failing_since"] = 0
         st["last_ok_ts"] = now
 
-        alerts = detector.diff(st.get("last_seats") or {}, cur, self.targets, now,
-                               st.get("last_alerts") or {}, self.t1_repeat, self.free_closed_repeat)
-        self._retry_pending(now, cur)
+        was_open = st.get("open_since") or {}
+        st["open_since"] = {cn: was_open.get(cn, now) for cn, c in cur.items() if detector.seat_state(c) == "open"}
+        alerts = detector.diff(st.get("last_seats") or {}, cur, self.targets, now, st.get("last_alerts") or {},
+                               self.t1_repeat, self.free_closed_repeat, st["open_since"])
         if not any(m.get("primary") and detector.seat_state(cur.get(cn)) == "open" for cn, m in self.targets.items()):
             self.notifier.stop_alarm()  # the seat it was announcing is gone
         for a in alerts:
             self.dispatch(a, now)
+        self._retry_pending(now, cur)  # after the new alerts: a slow retry must not hold up a fresh opening
         for cn, c in cur.items():  # so a section that vanishes or is canceled a second time is reported again
             st["last_alerts"].pop("missing:" + cn, None)
             if detector.seat_state(c) != "canceled":
@@ -214,15 +244,26 @@ class Watcher:
     def dispatch(self, a, now):
         self.log.warning("ALERT %s %s: %s", a.tier, a.label, a.message)
         speak = self._speak_for(a)
-        res = self.notifier.send(a.title, a.message, a.priority, url=self.course_url(), speak=speak)
+        url = self.course_url(a.class_number)
+        res = self.notifier.send(a.title, a.message, a.priority, url=url, speak=speak)
+        repeat = a.tier == detector.T1_OPEN and self.state.get("open_since", {}).get(a.class_number, now) != now
+        if not repeat:  # one line per opening, or the repeats would push everything else off the list
+            self.remember(a.tier, a.title, a.message, notify.delivered(res), key=a.key)
         self.state.setdefault("last_alerts", {})[a.key] = now
         pending = [p for p in self.state.get("pending") or [] if p.get("key") != a.key]
         if notify.delivered(res):
             self.log.info("notified via %s", res or "no channels enabled")
+            self._mark_delivered(a.key)
         else:
             self.log.error("push for %s was not delivered (%s); queued for retry", a.key, res)
-            pending.append({"title": a.title, "message": a.message, "priority": a.priority, "key": a.key, "ts": now})
+            pending.append({"title": a.title, "message": a.message, "priority": a.priority, "key": a.key,
+                            "ts": now, "url": url})
         self.state["pending"] = pending
+
+    def _mark_delivered(self, key):
+        for h in self.state.get("history") or []:
+            if h.get("key") == key:
+                h["ok"] = True
 
     @staticmethod
     def _still_true(key, cur):
@@ -240,8 +281,11 @@ class Watcher:
 
     def _retry_pending(self, now, cur=None):
         """Re-send undelivered pushes for up to 15 minutes. Only to remote channels: the Mac already made its noise."""
-        keep = []
+        keep, stuck = [], False
         for p in self.state.get("pending") or []:
+            if p.get("ts") == now or stuck:  # failed a moment ago, or the network is clearly still down
+                keep.append(p)
+                continue
             if now - float(p.get("ts", 0)) > 900:
                 self.log.error("giving up on undelivered alert %s", p.get("key"))
                 continue
@@ -249,10 +293,12 @@ class Watcher:
                 self.log.info("dropping queued alert %s: no longer true", p.get("key"))
                 continue
             res = self.notifier.send(p["title"], "(delayed) " + p["message"], p.get("priority", "default"),
-                                     url=self.course_url(), only=notify.REMOTE)
+                                     url=p.get("url"), only=notify.REMOTE)
             if notify.delivered(res):
                 self.log.info("delivered queued alert %s via %s", p.get("key"), res)
+                self._mark_delivered(p.get("key"))
             else:
+                stuck = True
                 keep.append(p)
         self.state["pending"] = keep
 
@@ -263,6 +309,8 @@ class Watcher:
         if now - h["tried"] < (60 if h["undelivered"] else every):
             return
         res = self.notifier.send(title, message, "high", url=url, only=notify.REMOTE if h["undelivered"] else None)
+        if not h["undelivered"]:
+            self.remember("HEALTH", title, message, notify.delivered(res))
         h["tried"] = now
         h["undelivered"] = not notify.delivered(res)
 
@@ -305,11 +353,14 @@ class Watcher:
                 return  # could be a hiccup: believe it only if the next poll is refused too
             st["token_expired_since"] = now
             self._remind_token(now)
-            api.open_in_browser(api.REGISTRAR_PAGE)
+            if self.targets:
+                api.open_in_browser(api.REGISTRAR_PAGE)
         else:
             self._remind_token(now)
 
     def _remind_token(self, now):
+        if not self.targets:
+            return  # nothing is being missed
         every = max(1, int(self.cfg.get("token_reminder_minutes", 120))) * 60
         self._health_alert("token", now, every, "Seat watching is PAUSED",
                            "The registrar token expired. On your Mac, open (or reload) registrar.princeton.edu/"
@@ -324,7 +375,7 @@ class Watcher:
             return False
         if not api.RegistrarTokenSource.looks_valid(tok):
             return False
-        result = self.set_registrar_token(tok, announce=bool(self.state.get("token_expired_since")))
+        result = self.set_registrar_token(tok, announce=bool(self.state.get("token_expired_since")), by=origin)
         if result == "ok":
             self.log.info("adopted a new registrar token from %s", origin)
             return True
@@ -337,7 +388,7 @@ class Watcher:
         return False
 
     def _try_clipboard_token(self):
-        return self._adopt_candidate(api.read_clipboard(), "the clipboard")
+        return self._adopt_candidate(api.read_clipboard(), "the bookmark")
 
     def _try_config_token(self):
         """Pick up a token the user stored with --set-token while this process was already running."""
@@ -360,9 +411,9 @@ class Watcher:
             cfg["token"] = {}
         cfg["token"].update(fields)
 
-    def set_registrar_token(self, tok, announce=False):
+    def set_registrar_token(self, tok, announce=False, by="you"):
         """Verify and store a registrar token. Returns 'ok', 'rejected' (bad token) or 'inconclusive' (could not check)."""
-        ok, msg = api.probe_token(tok, self.term, self.course_id)
+        ok, msg = api.probe_token(tok, self.term, self.course_ids() or api.PROBE_COURSE)
         if ok is None:
             self.log.warning("could not verify token right now: %s", msg)
             return "inconclusive"
@@ -382,7 +433,11 @@ class Watcher:
         self._skip_until.clear()
         self._probe_gap.clear()
         self._trouble = None
-        self.state.update(token_set_ts=now, token_expired_since=0, consecutive_failures=0, failing_since=0)
+        if tok != self._last_token or self.state.get("token_expired_since"):
+            self.remember("TOKEN", "Token refreshed", "Saved by %s." % by)
+            self.state["token_set_ts"] = now
+        self._last_token = tok
+        self.state.update(token_by=by, token_expired_since=0, consecutive_failures=0, failing_since=0)
         self.state.setdefault("health", {}).pop("token", None)
         self.save_error = None
         try:
@@ -407,7 +462,7 @@ class Watcher:
     # ------------------------------------------------------------------ heartbeat / loop
     def _heartbeat(self, now, cur):
         hour = int(self.cfg.get("heartbeat_hour", 9))
-        if hour < 0:
+        if hour < 0 or not cur:
             return
         today = datetime.date.today().isoformat()
         if datetime.datetime.now().hour >= hour and self.state.get("last_heartbeat_date") != today:
@@ -418,8 +473,11 @@ class Watcher:
     def run(self):
         self.state["started_ts"] = time.time()
         statemod.save(self.state_path, self.state)
-        self.log.info("watching course %s %s, term %s, every %ss, token source %s; targets: %s",
-                      self.course_id, self.cfg.get("course_label", ""), self.term, self.interval,
+        if self.token_source.name == "registrar" and not self.token_source.token:
+            self.note_refused()  # first run: say so on the dashboard, and pick the token up as soon as it is copied
+        self.looping = True
+        self.log.info("watching course %s, term %s, every %ss, token source %s; targets: %s",
+                      self.course_ids() or "(none yet)", self.term, self.interval,
                       self.token_source.name,
                       ", ".join("%s=%s%s" % (cn, m.get("label"), "*" if m.get("primary") else "")
                                 for cn, m in self.targets.items()))
@@ -441,15 +499,97 @@ class Watcher:
 
     def _sleep(self, seconds):
         end = time.time() + seconds
+        next_look = 0
         while not self.stop and time.time() < end:
-            if self.state.get("token_expired_since") and self.token_source.name == "registrar":
+            if self._run_jobs():
+                return
+            if (self.state.get("token_expired_since") and self.token_source.name == "registrar"
+                    and time.time() >= next_look):
+                next_look = time.time() + 5
                 try:
                     if self._try_config_token() or self._try_clipboard_token():
                         return
                     self._remind_token(time.time())
                 except Exception as e:  # keep waiting whatever happens: this loop is the only way out of the pause
                     self.log.error("unexpected error while waiting for a token: %r", e)
-            time.sleep(min(5.0, max(0.0, end - time.time())))
+            time.sleep(min(0.5, max(0.0, end - time.time())))
+
+    # ------------------------------------------------------------------ dashboard requests
+    def submit(self, fn, timeout=45):
+        """Run fn() on the main thread and return its result. fn returns (result, poll_now)."""
+        if not self.looping or self.stop:
+            raise RuntimeError("the watcher is not running")
+        done, box = threading.Event(), {}
+        self._jobs.put((fn, done, box))
+        if not done.wait(timeout):
+            box["abandoned"] = True
+            raise RuntimeError("the watcher is busy; try again in a moment")
+        if "error" in box:
+            raise box["error"]
+        return box["result"]
+
+    def _run_jobs(self):
+        """Do whatever the dashboard asked for. Returns True if the next poll should happen right away."""
+        poll_now = False
+        while True:
+            try:
+                fn, done, box = self._jobs.get_nowait()
+            except queue.Empty:
+                return poll_now
+            if box.get("abandoned"):
+                continue  # its sender was already told that it failed
+            try:
+                box["result"], now = fn()
+                poll_now = poll_now or now
+                statemod.save(self.state_path, self.state)
+            except Exception as e:
+                self.log.error("dashboard request failed: %r", e)
+                box["error"] = e
+            done.set()
+
+    def set_targets(self, term, targets):
+        """Replace what is being watched, in config.json and right now."""
+        with open(self.cfg_path) as f:
+            disk = json.load(f)
+        disk.update(term=term, targets=targets)
+        for k in ("course_id", "course_label"):
+            disk.pop(k, None)  # each target names its own course now
+        save_config(self.cfg_path, disk)
+        gone = set(self.targets) - set(targets) if term == self.term else set(self.targets)
+        self.cfg.update(term=term, targets=targets)
+        self.term, self.targets, self.course_id = term, targets, ""
+        self._warned_missing = False
+        st = self.state
+        for cn in gone:
+            (st.get("last_seats") or {}).pop(cn, None)
+        st["last_alerts"] = {k: v for k, v in (st.get("last_alerts") or {}).items() if k.split(":")[1] not in gone}
+        st["pending"] = [p for p in st.get("pending") or [] if p.get("key", "::").split(":")[1] not in gone]
+        if not any(m.get("primary") for m in targets.values()):
+            self.notifier.stop_alarm()
+        self.log.info("now watching: %s", ", ".join(m["label"] for m in targets.values()) or "nothing")
+        return "ok", bool(targets)
+
+    def token_from_outside(self, tok, by):
+        """A token handed over by the dashboard, --set-token or the daily refresh."""
+        if not api.RegistrarTokenSource.looks_valid(tok):
+            result = "malformed"
+        else:
+            result = self.set_registrar_token(tok, announce=bool(self.state.get("token_expired_since")), by=by)
+        if by == "the daily refresh":
+            self.note_refresh(result == "ok", "" if result == "ok" else "The token it found was %s." % result)
+        return result, result == "ok"
+
+    def note_refresh(self, ok, note):
+        self.state["refresh"] = {"ts": time.time(), "ok": bool(ok), "note": note[:200]}
+        if not ok:
+            self.remember("TOKEN", "Daily refresh failed", note[:200])
+        return "ok", False
+
+    def note_refused(self):
+        """The dashboard was refused with the current token: start looking for a new one."""
+        if self.token_source.name == "registrar" and not self.state.get("token_expired_since"):
+            self.state["token_expired_since"] = time.time()
+        return "ok", bool(self.targets)
 
 
 # ----------------------------------------------------------------------------- commands
@@ -496,11 +636,15 @@ def cmd_status(w):
         print("  alert %-22s %s" % (k, age(ts)))
     print("ntfy topic: %s" % ((w.cfg.get("notify") or {}).get("ntfy") or {}).get("topic", ""))
     last = float(st.get("last_poll_ts") or 0)
-    if not last or now > max(last, float(st.get("next_poll_ts") or 0)) + 3 * w.interval:
+    if now > max(last, float(st.get("next_poll_ts") or 0)) + 3 * w.interval:
         print("WARNING: watcher does not look alive (last poll %s)" % age(last))
+    elif not w.targets:
+        print("Running, but nothing is being watched yet.")
 
 
 def cmd_simulate(w, cn):
+    if not w.targets:
+        raise SystemExit("nothing is being watched yet; pick a section on the dashboard first")
     cn = str(cn or "").strip() or next((k for k, m in w.targets.items() if m.get("primary")), next(iter(w.targets)))
     if cn not in w.targets:
         raise SystemExit("class %s is not in config targets %s" % (cn, list(w.targets)))
@@ -538,13 +682,33 @@ def cmd_simulate(w, cn):
     w.notifier.wait_alarm()
 
 
-def cmd_set_token(w, tok):
+def tell_running_watcher(w, path, body):
+    """POST to the dashboard of the running watcher. Returns its answer, or None if it is not running."""
+    port = int(w.cfg.get("web_port", DEFAULT_PORT))
+    if not port:
+        return None
+    req = urllib.request.Request("http://127.0.0.1:%d%s" % (port, path), data=json.dumps(body).encode(),
+                                 headers={"Content-Type": "application/json", web.HEADER: "1"})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return json.load(r)
+    except urllib.error.HTTPError as e:
+        try:
+            return json.load(e)
+        except ValueError:
+            return None
+    except (OSError, ValueError):
+        return None
+
+
+def cmd_set_token(w, tok, by):
     tok = (tok or "").strip() or api.read_clipboard()
     if not api.RegistrarTokenSource.looks_valid(tok):
         raise SystemExit("That does not look like a registrar token (expected base64 of '<uuid>:registrarapi@carbon.super'). "
                          "Copy it with the bookmarklet, or from view-source of registrar.princeton.edu/course-offerings "
                          "(search for apiToken), then re-run.")
-    result = w.set_registrar_token(tok, announce=False)
+    answer = tell_running_watcher(w, "/api/token", {"token": tok, "by": by})
+    result = (answer or {}).get("result") or w.set_registrar_token(tok, announce=False, by=by)
     if result == "rejected":
         raise SystemExit("Token was rejected by the seats endpoint (expired or mis-copied); see logs/watcher.log")
     if result != "ok":
@@ -552,7 +716,7 @@ def cmd_set_token(w, tok):
     if w.save_error:
         raise SystemExit("The token works but could not be saved: %s" % w.save_error)
     print("Token saved to %s and verified against the seats endpoint." % w.cfg_path)
-    print("A running watcher adopts it within about 5 seconds; no restart needed.")
+    print("The running watcher is using it." if answer else "The watcher is not running; it will use it when it starts.")
 
 
 def cmd_test_notify(w):
@@ -572,6 +736,8 @@ def main(argv=None):
     ap.add_argument("--status", action="store_true")
     ap.add_argument("--simulate-open", nargs="?", const="", metavar="CLASS_NUMBER")
     ap.add_argument("--set-token", nargs="?", const="", metavar="TOKEN")
+    ap.add_argument("--daily", action="store_true", help="with --set-token: this is the automatic daily refresh")
+    ap.add_argument("--refresh-failed", metavar="WHY", help="tell the dashboard that the daily refresh did not work")
     ap.add_argument("--test-notify", action="store_true")
     ap.add_argument("--ack", action="store_true")
     ap.add_argument("--interval", type=int, help="override poll_seconds")
@@ -592,7 +758,12 @@ def main(argv=None):
         print("ACK written; the alarm stops within a couple of seconds.")
         return 0
     if args.set_token is not None:
-        cmd_set_token(w, args.set_token)
+        cmd_set_token(w, args.set_token, "the daily refresh" if args.daily else "you")
+        return 0
+    if args.refresh_failed is not None:
+        if not tell_running_watcher(w, "/api/refresh-failed", {"note": args.refresh_failed}):
+            raise SystemExit("the watcher is not running, so there was nobody to tell")
+        print("Noted on the dashboard.")
         return 0
     if args.test_notify:
         cmd_test_notify(w)
@@ -610,6 +781,9 @@ def main(argv=None):
         cmd_simulate(w, args.simulate_open)
         return 0
     if args.once:
+        if not w.targets:
+            print("Nothing is being watched yet. Pick a section on the dashboard.")
+            return 0
         cur = w.poll_once()
         print(detector.summary(cur, w.targets) if cur else "poll failed: %s" % w.state.get("last_failure"))
         return 0 if cur else 1
@@ -620,6 +794,7 @@ def main(argv=None):
 
     signal.signal(signal.SIGTERM, _stop)
     signal.signal(signal.SIGINT, _stop)
+    web.start(w, int(cfg.get("web_port", DEFAULT_PORT)))
     w.run()
     return 0
 

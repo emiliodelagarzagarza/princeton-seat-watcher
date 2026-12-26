@@ -1,0 +1,373 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Seat Watcher</title>
+<link rel="icon" id="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='11' fill='none' stroke='%23888' stroke-width='5'/%3E%3C/svg%3E">
+<style nonce="__NONCE__">
+:root {
+  color-scheme: light dark;
+  --bg: #f4f5f7; --card: #fff; --ink: #14171c; --soft: #59616e; --line: #dfe3e8; --track: #e6e9ee;
+  --taken: #8d96a5; --over: #b3382c; --open: #bd4f00; --on-open: #fff; --open-bg: #fff1e6; --bad-bg: #fdeceb;
+  --btn: #14171c; --on-btn: #fff; --good: #1f7a4d;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #111317; --card: #1a1d23; --ink: #eef0f3; --soft: #a0a8b5; --line: #2d323b; --track: #2b3039;
+    --taken: #6f7887; --over: #ec7569; --open: #ff8a2b; --on-open: #1b0f04; --open-bg: #33210f; --bad-bg: #381c1a;
+    --btn: #eef0f3; --on-btn: #14171c; --good: #5cc492;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 system-ui, -apple-system, sans-serif; }
+main { max-width: 760px; margin: 0 auto; padding: 40px 20px 80px; }
+h1 { font-size: 30px; line-height: 1.2; letter-spacing: -.02em; margin: 0; text-wrap: balance; }
+h2 { font-size: 18px; margin: 40px 0 12px; }
+p { margin: 0; }
+a { color: inherit; }
+.stale { opacity: .5; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.soft { color: var(--soft); }
+.small { font-size: 14px; }
+[hidden] { display: none !important; }
+
+.live { display: flex; align-items: center; gap: 8px; margin-top: 10px; color: var(--soft); font-size: 15px; }
+.dot { width: 9px; height: 9px; border-radius: 50%; background: var(--taken); flex: none; }
+.dot.on { background: var(--good); }
+.dot.off { background: var(--over); }
+
+button, .button { font: inherit; font-weight: 600; font-size: 15px; border: 0; border-radius: 9px; padding: 10px 16px;
+  min-height: 44px; background: var(--btn); color: var(--on-btn); cursor: pointer; text-decoration: none;
+  display: inline-flex; align-items: center; justify-content: center; white-space: nowrap; }
+button.plain, .button.plain { background: transparent; color: var(--ink); box-shadow: inset 0 0 0 1px var(--line); }
+button.quiet { background: none; color: var(--soft); padding: 8px; font-weight: 500; }
+button.quiet:hover { color: var(--ink); }
+button:disabled, button[aria-disabled=true] { opacity: .5; cursor: default; }
+:focus-visible { outline: 3px solid var(--open); outline-offset: 2px; }
+input, select { font: inherit; color: var(--ink); background: var(--card); border: 1px solid var(--line);
+  border-radius: 9px; padding: 10px 12px; min-height: 48px; min-width: 0; }
+
+.banner { border-radius: 12px; padding: 20px; margin-top: 24px; background: var(--bad-bg); }
+.banner h2 { margin: 0 0 6px; }
+.banner ol { margin: 10px 0 16px; padding-left: 22px; }
+.banner.open { background: var(--open); color: var(--on-open); display: flex; gap: 16px; align-items: center;
+  justify-content: space-between; flex-wrap: wrap; }
+.banner.open h2 { margin: 0; font-size: 22px; }
+.banner.open .button, .banner.open button { background: var(--on-open); color: var(--open); }
+.row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+
+.search { display: flex; gap: 10px; margin-top: 28px; }
+.search input { flex: 1; font-size: 18px; }
+.msg { margin-top: 10px; }
+.msg:empty { display: none; }
+.msg.bad { color: var(--over); }
+
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
+.sec { padding: 16px 18px; display: grid; grid-template-columns: 1fr auto; gap: 4px 16px; align-items: center; }
+.sec + .sec { border-top: 1px solid var(--line); }
+#watching .sec.open { background: var(--open-bg); }
+.card > .sec:first-child { border-radius: 11px 11px 0 0; }
+.card > .sec:last-child { border-radius: 0 0 11px 11px; }
+.card > .sec:only-child { border-radius: 11px; }
+.name { font-weight: 650; font-size: 17px; overflow-wrap: anywhere; }
+.verdict { font-weight: 600; }
+.sec.open .verdict { color: var(--open); }
+.acts { grid-row: span 2; display: flex; gap: 6px; align-items: center; }
+.bar { grid-column: 1 / -1; height: 8px; border-radius: 4px; background: var(--track); display: flex; overflow: hidden; margin-top: 8px; }
+.bar i { display: block; background: var(--taken); }
+.bar i.over { background: var(--over); margin-left: 2px; }
+.empty { padding: 28px 20px; text-align: center; color: var(--soft); }
+#results { margin-top: 14px; }
+.head { padding: 14px 18px; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; gap: 12px; align-items: center; }
+.head strong { font-size: 17px; }
+
+details { border-top: 1px solid var(--line); }
+details:last-child { border-bottom: 1px solid var(--line); }
+summary { padding: 14px 4px; cursor: pointer; font-weight: 600; min-height: 48px; }
+summary span { font-weight: 400; color: var(--soft); margin-left: 8px; font-size: 15px; }
+.inside { padding: 0 4px 20px; display: grid; gap: 14px; justify-items: start; }
+.inside ol { margin: 0; padding-left: 22px; display: grid; gap: 6px; }
+code { font: 14px ui-monospace, Menlo, monospace; background: var(--track); padding: 3px 7px; border-radius: 6px; overflow-wrap: anywhere; user-select: all; }
+.log { list-style: none; margin: 0; padding: 0; width: 100%; }
+.log li { display: grid; grid-template-columns: 110px 1fr; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); }
+.log li:first-child { border-top: 0; }
+footer { margin-top: 32px; }
+@media (max-width: 560px) {
+  main { padding-top: 24px; }
+  .search { flex-wrap: wrap; } .search input { flex-basis: 100%; } .search select, .search button { flex: 1; }
+  .log li { grid-template-columns: 1fr; gap: 0; }
+  .sec { grid-template-columns: 1fr; } .acts { grid-row: auto; order: 3; margin-top: 8px; }
+}
+</style>
+</head>
+<body>
+<main>
+  <h1>Checks for open seats every 20 seconds, not every few minutes.</h1>
+  <p class="sr" role="status" id="announce"></p>
+  <p class="live"><span class="dot" id="dot"></span><span id="live">Connecting…</span></p>
+
+  <section class="banner open" id="open" hidden>
+    <h2 id="open-title"></h2>
+    <div class="row">
+      <button id="silence" hidden>Silence alarm</button>
+      <a class="button" href="https://registrar.princeton.edu/tigerhub" target="_blank" rel="noopener">Enroll in TigerHub</a>
+    </div>
+  </section>
+
+  <section class="banner" id="paused" hidden>
+    <h2 id="paused-title">Watching is paused</h2>
+    <p id="paused-why"></p>
+    <ol>
+      <li>Open the registrar's page.</li>
+      <li>Click your <b>Copy seat token</b> bookmark there. (<a href="#token" id="show-token">Don't have it yet?</a>)</li>
+      <li>That's it. This page notices by itself.</li>
+    </ol>
+    <a class="button" id="registrar" target="_blank" rel="noopener">Open the registrar's page</a>
+  </section>
+
+  <form class="search" id="search">
+    <input id="code" aria-label="Course" placeholder="Which course? Try COS 226" autocomplete="off" autocapitalize="characters" spellcheck="false">
+    <select id="term" aria-label="Term"></select>
+    <button id="go">Find sections</button>
+  </form>
+  <p class="msg small" id="msg" role="status"></p>
+  <div class="card" id="results" hidden></div>
+
+  <h2 id="watch-title">Watching</h2>
+  <div class="card" id="watching"><p class="empty">Loading…</p></div>
+
+  <h2>Settings</h2>
+  <details id="phone">
+    <summary>Phone alerts <span>Get a push the moment a seat opens</span></summary>
+    <div class="inside">
+      <ol>
+        <li>Install the free <b>ntfy</b> app on your phone.</li>
+        <li>In the app, tap <b>+</b> and enter this topic: <code id="topic"></code></li>
+        <li>Send yourself a test.</li>
+      </ol>
+      <div class="row"><button id="test">Send a test alert</button><span class="small soft" id="test-msg" role="status"></span></div>
+      <p class="small soft">Keep the topic to yourself. Anyone who has it can read your alerts and send you fake ones.</p>
+    </div>
+  </details>
+  <details id="token">
+    <summary>Access token <span id="token-sum"></span></summary>
+    <div class="inside">
+      <p>Princeton's seat data needs a token that expires about once a day.</p>
+      <p id="refresh"></p>
+      <p>When it runs out, one click gets a new one. Drag this button to your bookmarks bar, once:</p>
+      <a class="button plain" id="bookmark">Copy seat token</a>
+      <p class="small soft">Then, on the registrar's page, reload and click it.</p>
+      <div class="row"><button class="plain" id="paste">Paste a token instead</button><span class="small" id="paste-msg" role="status"></span></div>
+    </div>
+  </details>
+  <details id="activity">
+    <summary>Activity <span id="log-sum"></span></summary>
+    <div class="inside"><ul class="log small" id="log"></ul></div>
+  </details>
+
+  <footer class="small soft">Your Mac has to stay awake for this to work. It never enrolls you. Not affiliated with Princeton University.</footer>
+</main>
+
+<script nonce="__NONCE__">
+const $ = id => document.getElementById(id);
+const BOOKMARKLET = __BOOKMARKLET__;
+let needsToken = false, state = null, found = null, offset = 0, lost = false, busy = false;
+
+function el(tag, props, ...kids) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (k === 'on') n.addEventListener('click', v); else if (k in n) n[k] = v; else n.setAttribute(k, v);
+  }
+  n.append(...kids.filter(k => k !== null && k !== undefined));
+  return n;
+}
+async function call(path, body) {
+  let r;
+  try {
+    r = await fetch(path, body === undefined ? {headers: {'X-Seat-Watcher': '1'}} : {
+      method: 'POST', headers: {'Content-Type': 'application/json', 'X-Seat-Watcher': '1'}, body: JSON.stringify(body)});
+  } catch (_) { throw new Error('The watcher is not running.'); }
+  const j = await r.json();
+  if (!r.ok) throw Object.assign(new Error(j.error), {code: j.code});
+  return j;
+}
+const plural = (n, one) => n + ' ' + one + (n === 1 ? '' : 's');
+function ago(ts) {
+  const s = Math.max(0, Math.round(Date.now() / 1000 + offset - ts));
+  if (s < 5) return 'just now';
+  if (s < 60) return s + ' seconds ago';
+  if (s < 3600) return plural(Math.round(s / 60), 'minute') + ' ago';
+  if (s < 86400) return plural(Math.round(s / 3600), 'hour') + ' ago';
+  return plural(Math.round(s / 86400), 'day') + ' ago';
+}
+function verdict(s) {
+  if (s.state === null) return 'Checking…';
+  if (s.state === 'canceled') return 'Canceled';
+  if (s.state === 'missing') return 'No longer listed by Princeton';
+  const free = s.capacity - s.enrollment, known = s.capacity !== null && s.enrollment !== null;
+  if (s.state === 'open') return !known ? 'Open' : s.capacity >= 999 ? 'Open, no limit' : plural(free, 'seat') + ' open';
+  if (!known) return 'Closed';
+  if (s.capacity >= 999) return 'No limit, but marked closed';
+  if (free > 0) return plural(free, 'seat') + ' free, but marked closed';
+  return free === 0 ? 'Full' : 'Full. Opens after ' + (1 - free) + ' people drop';
+}
+function when(s) {
+  const days = (s.pattern || '').replace(/\d+$/, '').replace(/TH/g, 'Th').replace(/^TBA$/, ''), t = x => x.replace(/^0/, '');
+  return [days, s.start && !(s.start === s.end) && t(s.start) + '–' + t(s.end)].filter(Boolean).join(' ');
+}
+function sectionRow(s, name, detail, actions) {
+  const known = s.capacity !== null && s.enrollment !== null && s.capacity < 999 && s.state !== 'canceled' && s.state !== 'missing';
+  const row = el('div', {className: 'sec' + (s.state === 'open' ? ' open' : ''), 'data-id': s.class_number},
+    el('div', {className: 'name'}, name), el('div', {className: 'acts'}, ...actions),
+    el('div', {}, el('span', {className: 'verdict'}, verdict(s)),
+      el('span', {className: 'soft small'}, (known ? '  ' + s.enrollment + ' of ' + s.capacity + ' taken' : '') + (detail ? '  ·  ' + detail : ''))));
+  if (known && (s.capacity || s.enrollment)) {
+    const all = Math.max(s.capacity, s.enrollment), bar = el('div', {className: 'bar'});
+    const taken = el('i'); taken.style.width = 100 * Math.min(s.enrollment, s.capacity) / all + '%'; bar.append(taken);
+    if (s.enrollment > s.capacity) { const o = el('i', {className: 'over'}); o.style.width = 100 * (s.enrollment - s.capacity) / all + '%'; bar.append(o); }
+    row.append(bar);
+  }
+  return row;
+}
+
+function asTargets() {
+  return Object.fromEntries(state.sections.map(s => [s.class_number, {label: s.label, primary: s.primary, course_id: s.course_id}]));
+}
+async function save(term, targets) {
+  if (busy) return;
+  busy = true; draw();
+  try { await call('/api/targets', {term, targets}); say(''); } catch (e) { say(e.message, true); }
+  busy = false; await refresh();
+}
+function watch(s) {
+  let targets = asTargets();
+  if (found.term !== state.term && state.sections.length) {
+    if (!confirm('You are watching sections from another term. Stop watching those and switch?')) return;
+    targets = {};
+  }
+  targets[s.class_number] = {label: found.code + ' ' + s.section, primary: true, course_id: found.course_id};
+  save(found.term, targets);
+}
+function unwatch(cn) { const t = asTargets(); delete t[cn]; save(state.term, t); }
+function loud(cn, on) { const t = asTargets(); t[cn].primary = on; save(state.term, t); }
+
+function say(text, bad) { $('msg').textContent = text; $('msg').classList.toggle('bad', !!bad); }
+function put(node, ...kids) {  // replace only when something changed, so focus and selection survive the refresh
+  const next = el('div', {}, ...kids);
+  if (node.dataset.was === next.innerHTML) return;
+  node.dataset.was = next.innerHTML;
+  const at = document.activeElement && node.contains(document.activeElement) ? document.activeElement.dataset.key : null;
+  node.replaceChildren(...next.childNodes);
+  if (at) [...node.querySelectorAll('button')].find(b => b.dataset.key === at)?.focus();
+}
+function drawResults() {
+  $('results').hidden = !found;
+  if (!found) return;
+  const mine = new Map(found.term === state.term ? state.sections.map(s => [s.class_number, s]) : []);
+  const live = s => { const m = mine.get(s.class_number); return m && m.state ? {...s, state: m.state, enrollment: m.enrollment, capacity: m.capacity} : s; };
+  put($('results'),
+    el('div', {className: 'head'}, el('div', {}, el('strong', {}, found.code), ' ', el('span', {className: 'soft'}, found.title), el('div', {className: 'soft small'}, 'Seats as of ' + new Date(found.at).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'}))),
+      el('button', {className: 'quiet', 'data-key': 'close', 'aria-label': 'Close results', on: () => { found = null; drawResults(); }}, 'Close')),
+    ...found.sections.map(live).map(s => sectionRow(s, s.section, when(s), [
+      s.state === 'canceled' ? null : mine.has(s.class_number)
+        ? el('button', {className: 'plain', 'aria-disabled': busy, 'data-key': 'w' + s.class_number, 'aria-label': 'Stop watching ' + s.section, on: () => unwatch(s.class_number)}, 'Watching ✓')
+        : el('button', {'aria-disabled': busy, 'data-key': 'w' + s.class_number, className: s.state === 'open' ? 'plain' : '', 'aria-label': 'Watch ' + s.section, on: () => watch(s)}, 'Watch')])));
+}
+function draw() {
+  if (!state) return;
+  const s = state, open = s.sections.filter(x => x.state === 'open'), paused = s.paused_since > 0,
+    stuck = s.failures > 2, gone = /absent from feed/.test(s.last_failure);
+  let text, dot = 'on';
+  if (lost) { text = 'Can’t reach the watcher, so this page is not up to date.'; dot = 'off'; }
+  else if (paused) { text = s.token.missing ? 'Almost ready.' : 'Paused. Nothing is being watched.'; dot = 'off'; }
+  else if (!s.sections.length) { text = 'Ready. Find a course to start watching.'; dot = ''; }
+  else if (stuck) { text = (gone ? 'Princeton no longer lists the sections you watch.' : 'Can’t get an answer from Princeton right now. Still trying.') + (s.last_ok ? ' Last good check ' + ago(s.last_ok) + '.' : ''); dot = 'off'; }
+  else text = 'Watching ' + plural(s.sections.length, 'section') + '. ' + (s.last_ok ? 'Last check ' + ago(s.last_ok) + '.' : 'Checking now…');
+  $('live').textContent = text; $('dot').className = 'dot ' + dot;
+
+  const loudOpen = open.filter(x => x.primary), shout = !paused && !lost && !stuck && loudOpen.length;
+  $('open').hidden = lost || !(shout || s.alarm);
+  const news = lost ? 'The watcher is not running.' : paused ? 'Watching is paused.' : stuck ? 'Princeton is not answering.' : shout ? 'Seat open in ' + loudOpen.map(x => x.label).join(', ') : '';
+  if ($('announce').textContent !== news) $('announce').textContent = news;
+  $('open-title').textContent = loudOpen.length ? 'Seat open in ' + loudOpen.map(x => x.label).join(', ') + '!' : 'Alarm is ringing';
+  $('silence').hidden = !s.alarm;
+  document.title = lost ? 'Not running – Seat Watcher' : s.token.missing ? 'Seat Watcher' : paused ? 'Paused – Seat Watcher' : stuck ? 'No answer – Seat Watcher' : shout ? 'SEAT OPEN: ' + loudOpen[0].label : 'Seat Watcher';
+  const color = lost || paused || stuck ? '%23b3382c' : shout ? '%23bd4f00' : s.sections.length ? '%231f7a4d' : '%23888';
+  const icon = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='" +
+    (shout ? "15' fill='" + color + "'" : "11' fill='none' stroke='" + color + "' stroke-width='5'") + "/%3E%3C/svg%3E";
+  if ($('icon').getAttribute('href') !== icon) $('icon').setAttribute('href', icon);
+  $('paused').hidden = !paused || lost;
+  $('paused-title').textContent = s.token.missing ? 'One step before you start' : 'Watching is paused';
+  $('paused-why').textContent = s.token.missing ? 'The watcher needs an access token from Princeton’s public course page:' : 'Princeton’s access token expired. This takes 10 seconds:';
+  const old = (paused || lost || stuck) && s.sections.length;
+  $('watching').classList.toggle('stale', !!old);
+  $('watch-title').textContent = old && s.last_ok ? 'Watching (as of ' + ago(s.last_ok) + ')' : 'Watching';
+
+  put($('watching'), ...(s.sections.length ? s.sections.map(x => sectionRow(x, x.label, '', [
+      el('button', {className: 'quiet', 'aria-disabled': busy, 'data-key': 'a' + x.class_number, 'aria-label': (x.primary ? 'Turn off' : 'Turn on') + ' the alarm for ' + x.label,
+        title: x.primary ? 'Rings on this Mac and your phone' : 'Phone alert only once, no ringing', on: () => loud(x.class_number, !x.primary)}, x.primary ? 'Alarm on' : 'Alarm off'),
+      el('button', {className: 'quiet', 'aria-disabled': busy, 'data-key': 'r' + x.class_number, 'aria-label': 'Remove ' + x.label, on: () => unwatch(x.class_number)}, 'Remove')]))
+    : [el('p', {className: 'empty'}, 'Nothing yet. Search for a course above, then press Watch.')]));
+  drawResults();
+
+  $('phone').hidden = !s.topic; $('topic').textContent = s.topic;
+  $('registrar').href = s.registrar;
+  $('token').hidden = s.token.source !== 'registrar';
+  $('token-sum').textContent = s.token.missing ? 'Needed' : paused ? 'Expired' : s.token.set ? 'Working, from ' + ago(s.token.set) : 'Working';
+  $('refresh').hidden = !s.refresh.ts;
+  $('refresh').textContent = !s.refresh.ts ? '' : s.refresh.ok ? 'The daily refresh last worked ' + ago(s.refresh.ts) + '.'
+    : 'The daily refresh failed ' + ago(s.refresh.ts) + ': ' + s.refresh.note;
+  $('log-sum').textContent = s.history.length ? s.history[0].title + ', ' + ago(s.history[0].ts) : 'Nothing yet';
+  put($('log'), ...s.history.map(h => el('li', {}, el('span', {className: 'soft'}, new Date(h.ts * 1000).toLocaleString([], {month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'})),
+    el('span', {}, el('b', {}, h.title), ' ', h.message, h.ok ? null : el('span', {className: 'soft'}, ' (not delivered)')))));
+}
+let latest = 0;
+async function refresh() {
+  const mine = ++latest;
+  try {
+    const next = await call('/api/state');
+    if (mine !== latest) return;  // a newer answer is on its way
+    state = next; lost = false; offset = state.now - Date.now() / 1000;
+    if (!$('term').options.length) {
+      const terms = state.terms.some(t => t[0] === state.term) ? state.terms : [[state.term, 'Term ' + state.term], ...state.terms];
+      $('term').append(...terms.map(([v, name]) => el('option', {value: v}, name)));
+      $('term').value = state.term;
+    }
+  } catch (_) { if (mine !== latest) return; lost = true; if (!state) { $('live').textContent = 'Not running.'; $('dot').className = 'dot off'; } }
+  if (needsToken && state && !state.paused_since) { needsToken = false; say(''); }
+  draw();
+}
+$('search').addEventListener('submit', async e => {
+  e.preventDefault();
+  const code = $('code').value.trim();
+  if (!code) { $('code').focus(); return; }
+  $('go').disabled = true; found = null; drawResults(); say('Looking up ' + code.toUpperCase() + '…');
+  try { found = await call('/api/course?term=' + encodeURIComponent($('term').value) + '&code=' + encodeURIComponent(code)); found.at = Date.now(); say(''); }
+  catch (err) { say(err.message, true); await refresh(); needsToken = err.code === 'token'; }
+  $('go').disabled = false; await refresh();
+});
+$('silence').addEventListener('click', async () => { try { await call('/api/ack', {}); } catch (e) { say(e.message, true); } setTimeout(refresh, 600); });
+$('test').addEventListener('click', async () => {
+  $('test').disabled = true; $('test-msg').textContent = 'Sending…';
+  try { const r = (await call('/api/test', {})).result; $('test-msg').textContent = r.ntfy ? 'Sent. Check your phone.' : 'The phone alert could not be sent. Check your internet connection.'; }
+  catch (e) { $('test-msg').textContent = e.message; }
+  $('test').disabled = false;
+});
+$('paste').addEventListener('click', async () => {
+  const token = prompt('Paste the token:'); if (!token) return;
+  $('paste-msg').textContent = 'Checking…';
+  try {
+    const r = (await call('/api/token', {token})).result;
+    $('paste-msg').textContent = {ok: 'It works. Saved.', rejected: 'Princeton refused that token. Reload the registrar’s page and copy it again.', malformed: 'That does not look like a token.'}[r] || 'Could not check it right now. Try again in a minute.';
+  } catch (e) { $('paste-msg').textContent = e.message; }
+  refresh();
+});
+$('show-token').addEventListener('click', () => { $('token').open = true; });
+$('bookmark').href = BOOKMARKLET;
+$('bookmark').addEventListener('click', e => { e.preventDefault(); alert('Drag this button up to your bookmarks bar. You click it later, on the registrar’s page.'); });
+refresh();
+setInterval(refresh, 3000);
+</script>
+</body>
+</html>

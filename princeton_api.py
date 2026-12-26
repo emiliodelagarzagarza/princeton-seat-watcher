@@ -35,6 +35,7 @@ SEATS_URL = "https://api.princeton.edu/student-app/courses/seats"
 STUDENT_APP_BASE = "https://api.princeton.edu/student-app/1.0.3"
 REGISTRAR_BASE = "https://api.princeton.edu/registrar/course-offerings/1.0.7"
 TOKEN_URL = "https://api.princeton.edu:443/token"
+PROBE_COURSE = "002054"  # COS 226: any course that always exists, for checking a token when none is watched
 REGISTRAR_PAGE = "https://registrar.princeton.edu/course-offerings"
 TIMEOUT = 15
 USER_AGENT = "personal-seat-watcher/1.0"
@@ -247,6 +248,13 @@ def probe_token(token, term, course_id):
 
 
 # ----------------------------------------------------------------------------- catalog / resolve
+
+def terms_around(today):
+    """[(code, name)] for this academic year and next fall. 2026-27 is 127x: 1272 is Fall 2026, 1274 is Spring 2027."""
+    end = today.year + (1 if today.month >= 8 else 0)
+    return [("1%02d2" % (end % 100), "Fall %d" % (end - 1)), ("1%02d4" % (end % 100), "Spring %d" % end),
+            ("1%02d2" % ((end + 1) % 100), "Fall %d" % end)]
+
 
 def split_course_code(code):
     """'PHY103' / 'phy 103' -> ('PHY', '103')"""

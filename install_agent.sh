@@ -34,4 +34,5 @@ launchctl kickstart -k "gui/$(id -u)/$LABEL"
 sleep 2
 launchctl print "gui/$(id -u)/$LABEL" | grep -E 'state|pid|last exit' | head -5
 echo "Installed $DEST"
+echo "Your dashboard: http://localhost:$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("web_port", 8274))' "$PROJECT_DIR/config.json")"
 echo "Logs: $PROJECT_DIR/logs/watcher.log   Status: python3 $PROJECT_DIR/watcher.py --status"
